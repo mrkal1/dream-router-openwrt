@@ -1,0 +1,112 @@
+From 0b61fa15bc61b13f0054cf30c67dffafb2ee8562 Mon Sep 17 00:00:00 2001
+From: "Mr. Kal" <mrkal@mrkal.fi>
+Date: Thu, 24 Dec 2026 03:19:35 +0200
+Subject: [PATCH] mediatek: mt7622: add Ubiquiti UniFi Dream Router device
+ profile
+
+Add the ubnt_unifi-udr image/profile with a kernel-only FIT and
+sysupgrade tar image, recovery initramfs, and the UDR package set
+covering Wi-Fi, Bluetooth, PoE, display/backlight, audio, USB storage,
+SSD management and LuCI.
+
+Enable the required mt7622 kernel options for AHCI, DRM/fbdev console
+and the HT52241 LED driver.
+
+Signed-off-by: Mr. Kal <mrkal@mrkal.fi>
+---
+ target/linux/mediatek/image/mt7622.mk    | 21 ++++++++++++++
+ target/linux/mediatek/mt7622/config-6.18 | 37 +++++++++++++++++++++++-
+ 2 files changed, 57 insertions(+), 1 deletion(-)
+
+diff --git a/target/linux/mediatek/image/mt7622.mk b/target/linux/mediatek/image/mt7622.mk
+index aecc807..57451af 100644
+--- a/target/linux/mediatek/image/mt7622.mk
++++ b/target/linux/mediatek/image/mt7622.mk
+@@ -392,6 +392,27 @@ define Device/totolink_a8000ru
+ endef
+ TARGET_DEVICES += totolink_a8000ru
+ 
++define Device/ubnt_unifi-udr
++  DEVICE_VENDOR := Ubiquiti
++  DEVICE_MODEL := UniFi Dream Router
++  DEVICE_DTS := mt7622-ubnt-unifi-udr
++  DEVICE_DTS_CONFIG := udr@1
++  DEVICE_DTS_DIR := ../dts
++  DEVICE_PACKAGES := kmod-mt7915-firmware kmod-btmtkuart kmod-hwmon-lm63 kmod-rtc-s35390a kmod-usb-xhci-mtk e2fsprogs luci px5g-mbedtls lm-sensors \
++	kmod-backlight-pwm kmod-drm-panel-mipi-dbi mipi-dbi-ubnt-udr video-support \
++	kmod-usb-storage kmod-usb-storage-uas kmod-usb-audio kmod-fs-vfat kmod-fs-exfat alsa-utils audio-support \
++	kmod-pse-realtek-mcu-i2c ethtool-full \
++	bluez-utils \
++	smartmontools fstrim
++  KERNEL := kernel-bin | lzma | fit lzma $$(KDIR)/image-$$(firstword $$(DEVICE_DTS)).dtb
++  KERNEL_INITRAMFS_SUFFIX := -recovery.itb
++  KERNEL_INITRAMFS := kernel-bin | lzma | fit lzma $$(KDIR)/image-$$(firstword $$(DEVICE_DTS)).dtb with-initrd | pad-to 64k
++  IMAGES := sysupgrade.bin
++  IMAGE/sysupgrade.bin := sysupgrade-tar | append-metadata
++  SUPPORTED_DEVICES += ubnt,unifi-udr
++endef
++TARGET_DEVICES += ubnt_unifi-udr
++
+ define Device/ubnt_unifi-6-lr-v1
+   DEVICE_VENDOR := Ubiquiti
+   DEVICE_MODEL := UniFi U6 Long-Range
+diff --git a/target/linux/mediatek/mt7622/config-6.18 b/target/linux/mediatek/mt7622/config-6.18
+index 2583f01..cbc37e7 100644
+--- a/target/linux/mediatek/mt7622/config-6.18
++++ b/target/linux/mediatek/mt7622/config-6.18
+@@ -1,5 +1,5 @@
+ CONFIG_64BIT=y
+-# CONFIG_AHCI_MTK is not set
++CONFIG_AHCI_MTK=y
+ # CONFIG_AIROHA_CPU_PM_DOMAIN is not set
+ # CONFIG_AIROHA_EN8801SC_PHY is not set
+ # CONFIG_AIR_AN8855_PHY is not set
+@@ -230,6 +230,7 @@ CONFIG_IRQ_MSI_LIB=y
+ CONFIG_IRQ_TIME_ACCOUNTING=y
+ CONFIG_IRQ_WORK=y
+ CONFIG_JBD2=y
++CONFIG_LEDS_HT52241=y
+ CONFIG_LEDS_SMARTRG_LED=y
+ CONFIG_LIBFDT=y
+ CONFIG_LOCK_DEBUGGING_SUPPORT=y
+@@ -406,6 +407,40 @@ CONFIG_PTP_1588_CLOCK_OPTIONAL=y
+ CONFIG_PWM=y
+ CONFIG_PWM_MEDIATEK=y
+ # CONFIG_PWM_MTK_DISP is not set
++CONFIG_DRM_FBDEV_EMULATION=y
++CONFIG_DRM_FBDEV_OVERALLOC=100
++CONFIG_FB=y
++CONFIG_FB_CORE=y
++CONFIG_FB_DEVICE=y
++CONFIG_FB_SYS_FILLRECT=y
++CONFIG_FB_SYS_COPYAREA=y
++CONFIG_FB_SYS_IMAGEBLIT=y
++CONFIG_FB_SYSMEM_FOPS=y
++CONFIG_FB_DEFERRED_IO=y
++CONFIG_FB_DMAMEM_HELPERS=y
++CONFIG_FB_DMAMEM_HELPERS_DEFERRED=y
++CONFIG_FONT_SUPPORT=y
++CONFIG_FONTS=y
++CONFIG_FONT_8x8=y
++CONFIG_FONT_8x16=y
++# CONFIG_FONT_6x11 is not set
++# CONFIG_FONT_7x14 is not set
++# CONFIG_FONT_PEARL_8x8 is not set
++# CONFIG_FONT_ACORN_8x8 is not set
++# CONFIG_FONT_MINI_4x6 is not set
++# CONFIG_FONT_6x10 is not set
++# CONFIG_FONT_10x18 is not set
++# CONFIG_FONT_SUN8x16 is not set
++# CONFIG_FONT_SUN12x22 is not set
++# CONFIG_FONT_TER16x32 is not set
++# CONFIG_FONT_6x8 is not set
++CONFIG_FRAMEBUFFER_CONSOLE=y
++CONFIG_FRAMEBUFFER_CONSOLE_DETECT_PRIMARY=y
++CONFIG_FRAMEBUFFER_CONSOLE_ROTATION=y
++CONFIG_VT=y
++CONFIG_CONSOLE_TRANSLATIONS=y
++CONFIG_VT_CONSOLE=y
++CONFIG_VT_HW_CONSOLE_BINDING=y
+ CONFIG_QUEUED_RWLOCKS=y
+ CONFIG_QUEUED_SPINLOCKS=y
+ CONFIG_RANDOMIZE_BASE=y

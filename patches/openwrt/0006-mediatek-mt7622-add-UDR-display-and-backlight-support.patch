@@ -1,0 +1,254 @@
+From f44fa6f70e861f9ed6501a86eb731ce0fc0da8ba Mon Sep 17 00:00:00 2001
+From: "Mr. Kal" <mrkal@mrkal.fi>
+Date: Thu, 24 Dec 2026 03:19:35 +0200
+Subject: [PATCH] mediatek: mt7622: add UDR display and backlight support
+
+Add the UDR ST7735 panel-mipi-dbi init sequence as a firmware package,
+add a kmod-drm-client-lib package for fbdev emulation, and patch
+pwm-mediatek to emulate inverted polarity for the active-low UDR LCD
+backlight.
+
+Signed-off-by: Mr. Kal <mrkal@mrkal.fi>
+---
+ package/firmware/mipi-dbi/Makefile            |  12 ++
+ .../firmware/mipi-dbi/files/ubnt,udr-lcd.txt  |  19 +++
+ package/kernel/linux/modules/video.mk         |  18 ++-
+ ...m-mediatek-support-inverted-polarity.patch | 141 ++++++++++++++++++
+ 4 files changed, 189 insertions(+), 1 deletion(-)
+ create mode 100644 package/firmware/mipi-dbi/files/ubnt,udr-lcd.txt
+ create mode 100644 target/linux/mediatek/patches-6.18/979-pwm-mediatek-support-inverted-polarity.patch
+
+diff --git a/package/firmware/mipi-dbi/Makefile b/package/firmware/mipi-dbi/Makefile
+index d79279b..0119afd 100644
+--- a/package/firmware/mipi-dbi/Makefile
++++ b/package/firmware/mipi-dbi/Makefile
+@@ -48,6 +48,17 @@ define Package/mipi-dbi-ubnt-utr/install
+ 	$(INSTALL_DATA) $(PKG_BUILD_DIR)/ubnt,utr-lcd.bin $(1)/lib/firmware/
+ endef
+ 
++define Package/mipi-dbi-ubnt-udr
++  $(Package/mipi-dbi-default)
++  TITLE:=MIPI DBI LCD init sequence for Ubiquiti UniFi Dream Router
++  DEPENDS+=@TARGET_mediatek_mt7622
++endef
++
++define Package/mipi-dbi-ubnt-udr/install
++	$(INSTALL_DIR) $(1)/lib/firmware
++	$(INSTALL_DATA) $(PKG_BUILD_DIR)/ubnt,udr-lcd.bin $(1)/lib/firmware/
++endef
++
+ define Package/mipi-dbi-ph240240t004-zar
+   $(Package/mipi-dbi-default)
+   TITLE:=MIPI DBI LCD init sequence for PH240240T004-ZAR
+@@ -82,6 +93,7 @@ define Package/mipi-dbi-glinet-gl-be14000/install
+ endef
+ 
+ $(eval $(call BuildPackage,mipi-dbi-ubnt-utr))
++$(eval $(call BuildPackage,mipi-dbi-ubnt-udr))
+ $(eval $(call BuildPackage,mipi-dbi-ph240240t004-zar))
+ $(eval $(call BuildPackage,mipi-dbi-glinet-gl-be10000))
+ $(eval $(call BuildPackage,mipi-dbi-glinet-gl-be14000))
+diff --git a/package/firmware/mipi-dbi/files/ubnt,udr-lcd.txt b/package/firmware/mipi-dbi/files/ubnt,udr-lcd.txt
+new file mode 100644
+index 0000000..f2937c3
+--- /dev/null
++++ b/package/firmware/mipi-dbi/files/ubnt,udr-lcd.txt
+@@ -0,0 +1,19 @@
++# ST7735S 80x160 LCD init sequence used by the UDR bootloader
++command 0x11                          # Sleep Out
++delay 120
++command 0xB1 0x05 0x3A 0x3A          # Frame rate control (normal mode)
++command 0xB2 0x05 0x3A 0x3A          # Frame rate control (idle mode)
++command 0xB3 0x05 0x3A 0x3A 0x05 0x3A 0x3A  # Frame rate control (partial mode)
++command 0xB4 0x03 0x02               # Display inversion control
++command 0xC0 0x0E 0x0E 0x04          # Power control 1
++command 0xC1 0xC0                    # Power control 2
++command 0xC2 0x0D 0x00               # Power control 3
++command 0xC3 0x8D 0x2A               # Power control 4
++command 0xC4 0x8D 0xEE               # Power control 5
++command 0xC5 0x04                    # VCOM control 1
++command 0x36 0x08                    # MADCTL: BGR panel order
++command 0xE0 0x10 0x0E 0x02 0x03 0x0E 0x07 0x02 0x07 0x0A 0x12 0x27 0x37 0x00 0x0D 0x0E 0x10  # Positive gamma
++command 0xE1 0x10 0x0E 0x03 0x03 0x0F 0x06 0x02 0x08 0x0A 0x13 0x26 0x36 0x00 0x0D 0x0E 0x10  # Negative gamma
++command 0x3A 0x05                    # Pixel format: RGB565
++command 0x29                         # Display ON
++delay 120
+diff --git a/package/kernel/linux/modules/video.mk b/package/kernel/linux/modules/video.mk
+index b4fe0b8..70bb5a9 100644
+--- a/package/kernel/linux/modules/video.mk
++++ b/package/kernel/linux/modules/video.mk
+@@ -945,10 +945,26 @@ endef
+ 
+ $(eval $(call KernelPackage,drm-imx-ldb))
+ 
++define KernelPackage/drm-client-lib
++  SUBMENU:=$(VIDEO_MENU)
++  HIDDEN:=1
++  TITLE:=DRM in-kernel client library
++  DEPENDS:=video-support +kmod-drm-kms-helper
++  KCONFIG:=CONFIG_DRM_CLIENT_LIB
++  FILES:=$(LINUX_DIR)/drivers/gpu/drm/clients/drm_client_lib.ko
++  AUTOLOAD:=$(call AutoProbe,drm_client_lib,1)
++endef
++
++define KernelPackage/drm-client-lib/description
++  In-kernel DRM client library (fbdev/log console support).
++endef
++
++$(eval $(call KernelPackage,drm-client-lib))
++
+ define KernelPackage/drm-panel-mipi-dbi
+   SUBMENU:=$(VIDEO_MENU)
+   TITLE:=Generic MIPI DBI LCD panel
+-  DEPENDS:=+kmod-drm-mipi-dbi +kmod-drm-dma-helper +kmod-drm-videomode
++  DEPENDS:=+kmod-drm-mipi-dbi +kmod-drm-dma-helper +kmod-drm-videomode +kmod-drm-client-lib
+   KCONFIG:=CONFIG_DRM_PANEL_MIPI_DBI
+   FILES:= \
+ 	$(LINUX_DIR)/drivers/gpu/drm/tiny/panel-mipi-dbi.ko
+diff --git a/target/linux/mediatek/patches-6.18/979-pwm-mediatek-support-inverted-polarity.patch b/target/linux/mediatek/patches-6.18/979-pwm-mediatek-support-inverted-polarity.patch
+new file mode 100644
+index 0000000..b9ec755
+--- /dev/null
++++ b/target/linux/mediatek/patches-6.18/979-pwm-mediatek-support-inverted-polarity.patch
+@@ -0,0 +1,141 @@
++From: Mr. Kal <mrkal@mrkal.fi>
++Date: Thu, 24 Dec 2026 02:00:00 +0000
++Subject: [PATCH] pwm: mediatek: support inverted polarity
++
++The MediaTek PWM controller has no polarity control bit. Emulate
++PWM_POLARITY_INVERSED by inverting the configured duty cycle and cache
++the polarity per channel so get_state() reports it back correctly.
++
++Raise #pwm-cells to 3 for mt7622 so the polarity flag from the
++bootloader/UDR LCD backlight binding is passed through, and update the
++Mediatek PWM binding to document the third cell.
++
++Signed-off-by: Mr. Kal <mrkal@mrkal.fi>
++---
++--- a/drivers/pwm/pwm-mediatek.c
+++++ b/drivers/pwm/pwm-mediatek.c
++@@ -51,12 +51,14 @@
++  * @clk_main: the clock used by PWM core
++  * @soc: pointer to chip's platform data
++  * @clk_pwms: the clock and clkrate used by each PWM channel
+++ * @inverted: whether each PWM channel uses inverted output polarity
++  */
++ struct pwm_mediatek_chip {
++ 	void __iomem *regs;
++ 	struct clk *clk_top;
++ 	struct clk *clk_main;
++ 	const struct pwm_mediatek_of_data *soc;
+++	bool *inverted;
++ 	struct {
++ 		struct clk *clk;
++ 		unsigned long rate;
++@@ -238,9 +240,12 @@
++ 			      const struct pwm_state *state)
++ {
++ 	struct pwm_mediatek_chip *pc = to_pwm_mediatek_chip(chip);
+++	bool inverted = state->polarity == PWM_POLARITY_INVERSED;
+++	u64 duty_cycle = state->duty_cycle;
++ 	int err;
++ 
++-	if (state->polarity != PWM_POLARITY_NORMAL)
+++	if (state->polarity != PWM_POLARITY_NORMAL &&
+++	    state->polarity != PWM_POLARITY_INVERSED)
++ 		return -EINVAL;
++ 
++ 	if (!state->enabled) {
++@@ -252,10 +257,22 @@
++ 		return 0;
++ 	}
++ 
++-	err = pwm_mediatek_config(chip, pwm, state->duty_cycle, state->period);
+++	/*
+++	 * The PWM controller has no polarity control bit. Emulate inverted
+++	 * polarity by inverting the duty cycle. A zero duty cycle disables
+++	 * the channel (constant low), which is the active level for an
+++	 * inverted output, while a full-period duty cycle drives constant
+++	 * high (inactive).
+++	 */
+++	if (inverted)
+++		duty_cycle = state->period - duty_cycle;
+++
+++	err = pwm_mediatek_config(chip, pwm, duty_cycle, state->period);
++ 	if (err)
++ 		return err;
++ 
+++	pc->inverted[pwm->hwpwm] = inverted;
+++
++ 	if (!pwm->state.enabled)
++ 		err = pwm_mediatek_clk_enable(pc, pwm->hwpwm);
++ 
++@@ -284,6 +301,8 @@
++ 		return ret;
++ 
++ 	enable = readl(pc->regs);
+++	state->polarity = pc->inverted[pwm->hwpwm] ?
+++			  PWM_POLARITY_INVERSED : PWM_POLARITY_NORMAL;
++ 	if (enable & BIT(pwm->hwpwm)) {
++ 		u32 clkdiv, cnt_period, cnt_duty;
++ 		unsigned long clk_rate;
++@@ -291,7 +310,6 @@
++ 		clk_rate = pc->clk_pwms[pwm->hwpwm].rate;
++ 
++ 		state->enabled = true;
++-		state->polarity = PWM_POLARITY_NORMAL;
++ 
++ 		clkdiv = FIELD_GET(PWMCON_CLKDIV,
++ 				   pwm_mediatek_readl(pc, pwm->hwpwm, PWMCON));
++@@ -309,8 +327,12 @@
++ 			DIV_ROUND_UP_ULL((u64)cnt_period * NSEC_PER_SEC << clkdiv, clk_rate);
++ 		state->duty_cycle =
++ 			DIV_ROUND_UP_ULL((u64)cnt_duty * NSEC_PER_SEC << clkdiv, clk_rate);
+++		if (pc->inverted[pwm->hwpwm])
+++			state->duty_cycle = state->period - state->duty_cycle;
++ 	} else {
++ 		state->enabled = false;
+++		state->period = 0;
+++		state->duty_cycle = 0;
++ 	}
++ 
++ 	pwm_mediatek_clk_disable(pc, pwm->hwpwm);
++@@ -383,6 +405,10 @@
++ 	pc = to_pwm_mediatek_chip(chip);
++ 
++ 	pc->soc = soc;
+++	pc->inverted = devm_kcalloc(&pdev->dev, soc->num_pwms,
+++				    sizeof(*pc->inverted), GFP_KERNEL);
+++	if (!pc->inverted)
+++		return -ENOMEM;
++ 
++ 	pc->regs = devm_platform_ioremap_resource(pdev, 0);
++ 	if (IS_ERR(pc->regs))
++--- a/arch/arm64/boot/dts/mediatek/mt7622.dtsi
+++++ b/arch/arm64/boot/dts/mediatek/mt7622.dtsi
++@@ -447,7 +447,7 @@
++ 	pwm: pwm@11006000 {
++ 		compatible = "mediatek,mt7622-pwm";
++ 		reg = <0 0x11006000 0 0x1000>;
++-		#pwm-cells = <2>;
+++		#pwm-cells = <3>;
++ 		interrupts = <GIC_SPI 77 IRQ_TYPE_LEVEL_LOW>;
++ 		clocks = <&topckgen CLK_TOP_PWM_SEL>,
++ 			 <&pericfg CLK_PERI_PWM_PD>,
++--- a/Documentation/devicetree/bindings/pwm/mediatek,mt2712-pwm.yaml
+++++ b/Documentation/devicetree/bindings/pwm/mediatek,mt2712-pwm.yaml
++@@ -42,7 +42,7 @@
++     maxItems: 1
++ 
++   "#pwm-cells":
++-    const: 2
+++    const: 3
++ 
++   interrupts:
++     maxItems: 1
++@@ -85,7 +85,7 @@
++     pwm0: pwm@11006000 {
++         compatible = "mediatek,mt2712-pwm";
++         reg = <0x11006000 0x1000>;
++-        #pwm-cells = <2>;
+++        #pwm-cells = <3>;
++         interrupts = <GIC_SPI 77 IRQ_TYPE_LEVEL_LOW>;
++         clocks = <&topckgen CLK_TOP_PWM_SEL>, <&pericfg CLK_PERI_PWM>,
++                  <&pericfg CLK_PERI_PWM0>, <&pericfg CLK_PERI_PWM1>,

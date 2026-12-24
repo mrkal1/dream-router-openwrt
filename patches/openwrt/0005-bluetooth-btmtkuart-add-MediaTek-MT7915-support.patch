@@ -1,0 +1,105 @@
+From 5a7b846c3aa4c4c8883a5b5a124a627c8cdfd027 Mon Sep 17 00:00:00 2001
+From: "Mr. Kal" <mrkal@mrkal.fi>
+Date: Thu, 24 Dec 2026 03:19:35 +0200
+Subject: [PATCH] bluetooth: btmtkuart: add MediaTek MT7915 Bluetooth support
+
+Add the mediatek,mt7915-bluetooth match to btmtkuart with standalone
+hardware sequencing and hardware RTS/CTS flow control, matching the
+MT7915 Bluetooth controller wired to UART3 on the UniFi Dream Router.
+
+The controller firmware is already loaded by U-Boot's mtk_ble_adv on
+this board, so setup succeeds without loading mt7915dan-bt.bin.
+
+Signed-off-by: Mr. Kal <mrkal@mrkal.fi>
+---
+ ...tooth-btmtkuart-add-mt7915-bluetooth.patch | 81 +++++++++++++++++++
+ 1 file changed, 81 insertions(+)
+ create mode 100644 target/linux/mediatek/patches-6.18/915-bluetooth-btmtkuart-add-mt7915-bluetooth.patch
+
+diff --git a/target/linux/mediatek/patches-6.18/915-bluetooth-btmtkuart-add-mt7915-bluetooth.patch b/target/linux/mediatek/patches-6.18/915-bluetooth-btmtkuart-add-mt7915-bluetooth.patch
+new file mode 100644
+index 0000000..1c57ec7
+--- /dev/null
++++ b/target/linux/mediatek/patches-6.18/915-bluetooth-btmtkuart-add-mt7915-bluetooth.patch
+@@ -0,0 +1,81 @@
++From: Mr. Kal <mrkal@mrkal.fi>
++Date: Thu, 24 Dec 2026 02:10:00 +0000
++Subject: [PATCH] bluetooth: btmtkuart: add MediaTek MT7915 Bluetooth support
++
++Add a match entry for the MediaTek MT7915 Bluetooth controller connected
++over UART3, using standalone power sequencing and hardware RTS/CTS flow
++control at 921600 baud. This is the Bluetooth path used on the UniFi
++Dream Router and other MT7622/MT7621 boards with MT7915 BLE.
++
++Based on the OpenWrt U6-Lite BT support patch.
++
++Signed-off-by: Mr. Kal <mrkal@mrkal.fi>
++---
++--- a/drivers/bluetooth/btmtk.h
+++++ b/drivers/bluetooth/btmtk.h
++@@ -4,6 +4,7 @@
++ #define FIRMWARE_MT7622		"mediatek/mt7622pr2h.bin"
++ #define FIRMWARE_MT7663		"mediatek/mt7663pr2h.bin"
++ #define FIRMWARE_MT7668		"mediatek/mt7668pr2h.bin"
+++#define FIRMWARE_MT7915		"mediatek/mt7915dan-bt.bin"
++ #define FIRMWARE_MT7922		"mediatek/BT_RAM_CODE_MT7922_1_1_hdr.bin"
++ #define FIRMWARE_MT7902		"mediatek/BT_RAM_CODE_MT7902_1_1_hdr.bin"
++ #define FIRMWARE_MT7961		"mediatek/BT_RAM_CODE_MT7961_1_2_hdr.bin"
++--- a/drivers/bluetooth/btmtkuart.c
+++++ b/drivers/bluetooth/btmtkuart.c
++@@ -40,6 +40,7 @@
++ #define BTMTKUART_REQUIRED_WAKEUP	4
++ 
++ #define BTMTKUART_FLAG_STANDALONE_HW	 BIT(0)
+++#define BTMTKUART_FLAG_USE_FLOW_CONTROL	 BIT(1)
++ 
++ struct mtk_stp_hdr {
++ 	u8	prefix;
++@@ -86,6 +87,8 @@
++ 	((bdev)->data->flags & BTMTKUART_FLAG_STANDALONE_HW)
++ #define btmtkuart_is_builtin_soc(bdev)	\
++ 	!((bdev)->data->flags & BTMTKUART_FLAG_STANDALONE_HW)
+++#define btmtkuart_use_flow_control(bdev)	\
+++	(!!((bdev)->data->flags & BTMTKUART_FLAG_USE_FLOW_CONTROL))
++ 
++ static int mtk_hci_wmt_sync(struct hci_dev *hdev,
++ 			    struct btmtk_hci_wmt_params *wmt_params)
++@@ -436,7 +439,8 @@
++ 			goto  err_serdev_close;
++ 		}
++ 
++-		serdev_device_set_flow_control(bdev->serdev, false);
+++		serdev_device_set_flow_control(bdev->serdev,
+++					       btmtkuart_use_flow_control(bdev));
++ 	}
++ 
++ 	bdev->stp_cursor = 2;
++@@ -554,7 +558,8 @@
++ 		return err;
++ 	}
++ 
++-	serdev_device_set_flow_control(bdev->serdev, false);
+++	serdev_device_set_flow_control(bdev->serdev,
+++				       btmtkuart_use_flow_control(bdev));
++ 
++ 	/* Send a dummy byte 0xff to activate the new baudrate */
++ 	param = 0xff;
++@@ -970,11 +975,18 @@
++ 	.fwname = FIRMWARE_MT7668,
++ };
++ 
+++static const struct btmtkuart_data mt7915_data __maybe_unused = {
+++	.flags = BTMTKUART_FLAG_STANDALONE_HW |
+++		 BTMTKUART_FLAG_USE_FLOW_CONTROL,
+++	.fwname = FIRMWARE_MT7915,
+++};
+++
++ #ifdef CONFIG_OF
++ static const struct of_device_id mtk_of_match_table[] = {
++ 	{ .compatible = "mediatek,mt7622-bluetooth", .data = &mt7622_data},
++ 	{ .compatible = "mediatek,mt7663u-bluetooth", .data = &mt7663_data},
++ 	{ .compatible = "mediatek,mt7668u-bluetooth", .data = &mt7668_data},
+++	{ .compatible = "mediatek,mt7915-bluetooth", .data = &mt7915_data},
++ 	{ }
++ };
++ MODULE_DEVICE_TABLE(of, mtk_of_match_table);

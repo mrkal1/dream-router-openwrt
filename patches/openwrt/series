@@ -1,0 +1,10 @@
+0001-arm64-dts-mediatek-mt7622-add-Ubiquiti-UniFi-Dream-Router.patch
+0002-leds-add-Ubiquiti-HT52241-LED-ring-driver.patch
+0003-mediatek-backport-Realtek-PSE-MCU-support.patch
+0004-net-pse-pd-add-raw-I2C-Gen1-and-ubnt-udr-variant.patch
+0005-bluetooth-btmtkuart-add-MediaTek-MT7915-support.patch
+0006-mediatek-mt7622-add-UDR-display-and-backlight-support.patch
+0007-mediatek-mt7622-use-LM63-hardware-fan-control-on-UDR.patch
+0008-mediatek-mt7622-add-UDR-sysupgrade-support.patch
+0009-uboot-envtools-add-uboot-env-config-for-UniFi-Dream-Router.patch
+0010-mediatek-mt7622-add-Ubiquiti-UniFi-Dream-Router-device-profile.patch

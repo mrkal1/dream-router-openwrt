@@ -1,0 +1,88 @@
+From 532c2c402141543778e5d705d980b17b19c8f92f Mon Sep 17 00:00:00 2001
+From: "Mr. Kal" <mrkal@mrkal.fi>
+Date: Thu, 24 Dec 2026 03:19:35 +0200
+Subject: [PATCH] mediatek: mt7622: use LM63 hardware fan control on UDR
+
+Replace the userspace LM63 polling loop with a one-shot init script
+that programs the LM63 lookup table and switches the controller into
+hardware automatic fan control.
+
+The validated curve keeps PWM 80 below 50 C, then steps to 140, 200 and
+255 at 50, 60 and 70 C with 3 C hardware hysteresis.
+
+Signed-off-by: Mr. Kal <mrkal@mrkal.fi>
+---
+ .../mt7622/base-files/etc/init.d/udr-fan      | 64 +++++++++++++++++++
+ 1 file changed, 64 insertions(+)
+ create mode 100755 target/linux/mediatek/mt7622/base-files/etc/init.d/udr-fan
+
+diff --git a/target/linux/mediatek/mt7622/base-files/etc/init.d/udr-fan b/target/linux/mediatek/mt7622/base-files/etc/init.d/udr-fan
+new file mode 100755
+index 0000000..faebbe0
+--- /dev/null
++++ b/target/linux/mediatek/mt7622/base-files/etc/init.d/udr-fan
+@@ -0,0 +1,64 @@
++#!/bin/sh /etc/rc.common
++
++START=95
++
++set_point() {
++	local hwmon="$1"
++	local point="$2"
++	local temp="$3"
++	local pwm="$4"
++
++	echo "$temp" > "$hwmon/pwm1_auto_point${point}_temp" || return 1
++	echo "$pwm" > "$hwmon/pwm1_auto_point${point}_pwm" || return 1
++}
++
++program_fan() {
++	local hwmon="$1"
++
++	# Program the lookup table while still in manual mode, then hand
++	# control to the LM63 hardware automatic fan controller.
++	# Validated curve with 3 C hardware hysteresis:
++	#   <= 50 C: PWM 80 (~1.1k RPM)
++	#   >  50 C: PWM 140 (~3.3k RPM)
++	#   >  60 C: PWM 200 (~4.5k RPM)
++	#   >  70 C: PWM 255 (~6.0k RPM)
++	echo 1 > "$hwmon/pwm1_enable" || return 1
++	echo 25000 > "$hwmon/pwm1_freq" || return 1
++	echo 80 > "$hwmon/pwm1" || return 1
++	echo 3000 > "$hwmon/pwm1_auto_point_temp_hyst" || return 1
++
++	# Lookup table entries must be in ascending temperature and PWM order.
++	set_point "$hwmon" 8 127000 255 || return 1
++	set_point "$hwmon" 7 100000 255 || return 1
++	set_point "$hwmon" 6 80000 255 || return 1
++	set_point "$hwmon" 5 70000 255 || return 1
++	set_point "$hwmon" 4 60000 200 || return 1
++	set_point "$hwmon" 3 50000 140 || return 1
++	set_point "$hwmon" 2 47000 80 || return 1
++	set_point "$hwmon" 1 0 80 || return 1
++
++	if ! echo 2 > "$hwmon/pwm1_enable"; then
++		logger -t udr-fan "failed to enable LM63 automatic fan control"
++		echo 1 > "$hwmon/pwm1_enable"
++		echo 80 > "$hwmon/pwm1"
++		return 1
++	fi
++}
++
++start() {
++	local hwmon
++
++	case "$(board_name)" in
++	ubnt,unifi-udr)
++		;;
++	*)
++		return 0
++		;;
++	esac
++
++	for hwmon in /sys/class/hwmon/hwmon*; do
++		[ "$(cat "$hwmon/name" 2>/dev/null)" = "lm63" ] || continue
++		program_fan "$hwmon"
++		break
++	done
++}

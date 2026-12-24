@@ -1,0 +1,129 @@
+From 2bb06c9f4f258fa386011aa6ff90002ba0d34e13 Mon Sep 17 00:00:00 2001
+From: "Mr. Kal" <mrkal@mrkal.fi>
+Date: Thu, 24 Dec 2026 04:18:36 +0200
+Subject: [PATCH] mediatek: mt7622: add UDR sysupgrade support
+
+Add UDR upgrade handling for the split eMMC layout: the kernel FIT is
+written to a file on the eMMC kernel partition while the squashfs rootfs
+is written to the GPT "rootfs" partition on the same eMMC. The previous
+kernel is retained as uImage.prev and the rootfs_data overlay partition
+is preserved untouched.
+
+Validate the sysupgrade tar, kernel FIT and squashfs rootfs magics, and
+use the standard mmc partition and magic helpers.
+
+Signed-off-by: Mr. Kal <mrkal@mrkal.fi>
+---
+ .../mt7622/base-files/lib/upgrade/platform.sh | 79 +++++++++++++++++++
+ 1 file changed, 79 insertions(+)
+
+diff --git a/target/linux/mediatek/mt7622/base-files/lib/upgrade/platform.sh b/target/linux/mediatek/mt7622/base-files/lib/upgrade/platform.sh
+index 8128689..377ff71 100755
+--- a/target/linux/mediatek/mt7622/base-files/lib/upgrade/platform.sh
++++ b/target/linux/mediatek/mt7622/base-files/lib/upgrade/platform.sh
+@@ -1,6 +1,59 @@
+ REQUIRE_IMAGE_METADATA=1
+ RAMFS_COPY_BIN='fitblk fit_check_sign'
+ 
++udr_do_upgrade() {
++	local tar_file="$1"
++	local board_dir rootdev kern_dev
++	local new_kern="/mnt/emmc/uImage.new"
++
++	board_dir=$(tar tf "$tar_file" 2>/dev/null | grep -m 1 '^sysupgrade-.*/$')
++	[ -n "$board_dir" ] || {
++		echo "Invalid sysupgrade archive: no board directory"
++		return 1
++	}
++	board_dir="${board_dir%/}"
++
++	rootdev=$(find_mmc_part rootfs mmcblk0) || {
++		echo "rootfs partition not found on eMMC"
++		return 1
++	}
++	kern_dev=$(find_mmc_part kernel mmcblk0) || {
++		echo "kernel partition not found on eMMC"
++		return 1
++	}
++
++	mkdir -p /mnt/emmc
++	mount -t ext4 "$kern_dev" /mnt/emmc || {
++		echo "Failed to mount eMMC kernel partition"
++		return 1
++	}
++
++	if [ -f /mnt/emmc/uImage ]; then
++		cp /mnt/emmc/uImage /mnt/emmc/uImage.prev
++	fi
++	if ! tar xOf "$tar_file" "$board_dir/kernel" > "$new_kern"; then
++		rm -f "$new_kern"
++		umount /mnt/emmc
++		return 1
++	fi
++	sync
++
++	v "Writing rootfs to $rootdev..."
++	if ! tar xOf "$tar_file" "$board_dir/root" | \
++		dd of="$rootdev" bs=1M conv=fsync; then
++		rm -f "$new_kern"
++		umount /mnt/emmc
++		return 1
++	fi
++	sync
++
++	v "Updating kernel FIT in $kern_dev..."
++	mv "$new_kern" /mnt/emmc/uImage
++	sync
++	umount /mnt/emmc
++	sync
++}
++
+ platform_do_upgrade() {
+ 	local board=$(board_name)
+ 
+@@ -40,6 +93,9 @@ platform_do_upgrade() {
+ 		CI_ROOTPART="res1"
+ 		emmc_do_upgrade "$1"
+ 		;;
++	ubnt,unifi-udr)
++		udr_do_upgrade "$1"
++		;;
+ 	*)
+ 		default_do_upgrade "$1"
+ 		;;
+@@ -71,6 +127,26 @@ platform_check_image() {
+ 		nand_do_platform_check "$board" "$1"
+ 		return $?
+ 		;;
++	ubnt,unifi-udr)
++		nand_do_platform_check "$board" "$1" || return 1
++		local board_dir kmagic rmagic
++		board_dir=$(tar tf "$1" 2>/dev/null | grep -m 1 '^sysupgrade-.*/$')
++		[ -n "$board_dir" ] || return 1
++		board_dir="${board_dir%/}"
++		kmagic=$(identify_magic_long \
++			"$(get_magic_long_tar "$1" cat "$board_dir/kernel")")
++		[ "$kmagic" = "fit" ] || {
++			echo "Invalid kernel FIT in sysupgrade image"
++			return 1
++		}
++		rmagic=$(identify_magic_long \
++			"$(get_magic_long_tar "$1" cat "$board_dir/root")")
++		[ "$rmagic" = "squashfs" ] || {
++			echo "Invalid squashfs rootfs in sysupgrade image"
++			return 1
++		}
++		return 0
++		;;
+ 	*)
+ 		fit_check_image "$1"
+ 		return $?
+@@ -90,5 +166,8 @@ platform_copy_config() {
+ 	smartrg,sdg-841-t6)
+ 		emmc_copy_config
+ 		;;
++	ubnt,unifi-udr)
++		# rootfs_data partition is preserved untouched
++		;;
+ 	esac
+ }

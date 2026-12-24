@@ -1,0 +1,3 @@
+[submodule "u-boot-udr"]
+	path = u-boot-udr
+	url = https://github.com/neggles/u-boot-udr.git

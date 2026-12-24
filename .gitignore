@@ -1,0 +1,7 @@
+/gpl/
+/serial-clean.log
+/serial-live.log
+/screenlog.*
+/dumps/
+/openwrt/
+/uboot-work/
